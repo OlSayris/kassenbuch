@@ -22,6 +22,7 @@ function renderAccounts() {
       + `<span class="amt ${x.balance < 0 ? "neg" : ""}">${fmt(x.balance)}</span></li>`;
   }).join("");
   renderGoals();
+  renderAccountsForecast();
 }
 
 /* ---------- Kassenbuch: Kontoabgleich & Anfangsbestand (per Tipp auf die Kassenbuch-Zeile) ---------- */
@@ -106,6 +107,29 @@ $("#accList").onclick = async (e) => {
   if (!name) return toast("Name darf nicht leer sein");
   setAccounts(state.accounts.map((x, k) => (k === i ? { ...x, name, icon: r[1].slice(0, 8) || x.icon } : x)));
 };
+
+/* ---------- Umbuchen zwischen Kassenbuch und weiteren Konten ---------- */
+// Kassenbuch beteiligt → Buchung „Umbuchung“ (zählt zum Kassenstand, nicht als Ausgabe); andere Konten → Stand ändern
+async function transfer() {
+  if (!state.accounts.length) return toast("Lege zuerst ein weiteres Konto an (z. B. Sparbuch)");
+  const all = [["cash", "📒 Kassenbuch"], ...state.accounts.map((a) => [a.id, `${a.icon} ${a.name}`])];
+  const from = await ask("Umbuchen – von welchem Konto?", all);
+  if (!from) return;
+  const to = await ask("… auf welches Konto?", all.filter(([k]) => k !== from));
+  if (!to) return;
+  const name = (k) => (k === "cash" ? "Kassenbuch" : state.accounts.find((a) => a.id === k).name);
+  const r = await inputBox(`${name(from)} → ${name(to)}`, [{ label: "Betrag in €", value: "", mode: "decimal" }]);
+  if (!r) return;
+  const amount = parseAmount(r[0]);
+  if (isNaN(amount)) return toast("Ungültiger Betrag");
+  const delta = (k) => (k === from ? -amount : k === to ? amount : 0);
+  const accounts = state.accounts.map((a) => (delta(a.id) ? { ...a, prev: a.balance, balance: a.balance + delta(a.id), updated: today() } : a));
+  const cashSide = from === "cash" ? to : to === "cash" ? from : null;
+  const entries = cashSide ? [...state.entries, xferEntry(from === "cash", amount, name(cashSide), today())] : state.entries;
+  setState({ accounts, entries });
+  toast(`${fmt(amount)} umgebucht: ${name(from)} → ${name(to)}`);
+}
+$("#btnXfer").onclick = transfer;
 
 $("#btnAccAdd").onclick = async () => {
   const r = await inputBox("Neues Konto", [{ label: "Name (z. B. Sparbuch)", value: "" },

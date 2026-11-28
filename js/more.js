@@ -16,7 +16,7 @@ function renderSearch() {
   const from = $("#sFrom").value, to = $("#sTo").value;
   const res = from && to && from <= to
     ? search(state.entries, { q: $("#sQ").value, type: $("#sType").value, cat: $("#sCat").value, from, to }) : [];
-  const total = (type) => res.filter((e) => e.type === type).reduce((s, e) => s + e.amount, 0);
+  const total = (type) => res.filter((e) => e.type === type && !e.xfer).reduce((s, e) => s + e.amount, 0);
   $("#sSum").innerHTML = `<div><span class="mut">${res.length} Treffer · Einnahmen</span><b class="in">${fmt(total("in"))}</b></div>`
     + `<div><span class="mut">Ausgaben</span><b>${fmt(total("out"))}</b></div>`;
   renderList($("#sList"), res.slice(0, 300), false);
@@ -127,7 +127,7 @@ $("#btnGoalAdd").onclick = async () => {
 };
 
 /* ---------- App-Sperre (Fingerabdruck / Display-PIN, nur Android-App) ---------- */
-let verifying = false, hiddenAt = 0, ignoreVisUntil = 0;
+let verifying = false, hiddenAt = 0, ignoreVisUntil = 0, pendingNew = null;
 const BIO = { reason: "Kassenbuch entsperren", title: "Kassenbuch", subtitle: "Fingerabdruck oder Display-PIN",
               negativeButtonText: "Abbrechen", useFallback: true, maxAttempts: 5 };
 /** true = Identität bestätigt, false = nicht bestätigt (erneut versuchen).
@@ -154,7 +154,10 @@ async function unlock() {
     setState({ lock: false });
     toast("App-Sperre deaktiviert – am Handy ist keine Displaysperre eingerichtet");
   }
-  if (ok !== false) $("#lock").hidden = true;
+  if (ok !== false) {
+    $("#lock").hidden = true;
+    if (pendingNew) { const t = pendingNew; pendingNew = null; openSheet(null, null, t); }
+  }
 }
 $("#btnUnlock").onclick = unlock;
 $("#lockToggle").onchange = async (e) => {
@@ -173,18 +176,33 @@ document.addEventListener("visibilitychange", () => {
 });
 
 /* ---------- Export & Import ---------- */
-$("#btnExport").onclick = async () => {
-  const json = JSON.stringify({ schemaVersion: SCHEMA, ...state }, null, 2), name = `kassenbuch-${today()}.json`;
-  if (PLUGINS.Filesystem && PLUGINS.Share) {   // App: über den Teilen-Dialog speichern/senden
+/** Datei weitergeben: in der App über den Teilen-Dialog, im Browser als Download */
+async function shareFile(name, text, mime, title) {
+  if (PLUGINS.Filesystem && PLUGINS.Share) {
     try {
-      const r = await PLUGINS.Filesystem.writeFile({ path: name, data: json, directory: "CACHE", encoding: "utf8" });
-      await PLUGINS.Share.share({ title: "Kassenbuch-Backup", url: r.uri });
+      const r = await PLUGINS.Filesystem.writeFile({ path: name, data: text, directory: "CACHE", encoding: "utf8" });
+      await PLUGINS.Share.share({ title, url: r.uri });
     } catch (err) { if (!/cancel/i.test(String(err && err.message))) toast("Export fehlgeschlagen"); }
     return;
   }
-  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([json], { type: "application/json" })), download: name });
+  const a = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([text], { type: mime })), download: name });
   document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+$("#btnExport").onclick = () => shareFile(`kassenbuch-${today()}.json`, JSON.stringify({ schemaVersion: SCHEMA, ...state }, null, 2),
+  "application/json", "Kassenbuch-Backup");
+/** CSV für Excel/Steuer: Zeitraum wählen, nur Buchungen bis heute */
+$("#btnCsv").onclick = async () => {
+  const y = +today().slice(0, 4), first = state.entries.reduce((m, e) => (e.date < m ? e.date : m), today());
+  const span = await ask("Welchen Zeitraum als CSV exportieren?",
+    [[`${y}`, `Dieses Jahr (${y})`], [`${y - 1}`, `Letztes Jahr (${y - 1})`], ["all", "Alles"]]);
+  if (!span) return;
+  const from = span === "all" ? first : `${span}-01-01`, end = span === "all" ? today() : `${span}-12-31`;
+  const to = end < today() ? end : today();
+  const items = search(state.entries, { from, to });
+  if (!items.length) return toast("Keine Buchungen in diesem Zeitraum");
+  // BOM (U+FEFF), damit Excel Umlaute richtig liest
+  await shareFile(`kassenbuch-${span === "all" ? "alles" : span}.csv`, String.fromCharCode(0xfeff) + toCsv(items), "text/csv", "Kassenbuch als CSV");
 };
 $("#btnImport").onclick = () => $("#file").click();
 $("#file").onchange = async (e) => {
@@ -266,11 +284,33 @@ function initUpdates() {
   });
 }
 
+/* ================= App-Kurzbefehle („Neue Ausgabe“ / „Neue Einnahme“) ================= */
+// Android: langes Drücken aufs App-Symbol → kassenbuch://neu/out | in. PWA: ./?neu=out | in (manifest.json „shortcuts“).
+function shortcutType(url) {
+  const m = /^kassenbuch:\/\/neu\/(in|out)\b/.exec(String(url || ""));
+  return m ? m[1] : null;
+}
+function openNew(type) {
+  if (!type) return;
+  if (!$("#lock").hidden) { pendingNew = type; return; }   // erst nach dem Entsperren öffnen
+  if (view !== "month" && view !== "year") switchView("month");
+  openSheet(null, null, type);
+}
+async function initShortcuts() {
+  const web = new URLSearchParams(location.search).get("neu");
+  if (web === "in" || web === "out") { history.replaceState(null, "", location.pathname); openNew(web); }
+  if (!PLUGINS.App) return;
+  // Kurz warten: Rückkehr aus dem Hintergrund kann zuerst die App-Sperre zeigen (die schließt offene Dialoge)
+  PLUGINS.App.addListener("appUrlOpen", (e) => setTimeout(() => openNew(shortcutType(e.url)), 400));
+  try { const r = await PLUGINS.App.getLaunchUrl(); if (r && r.url) openNew(shortcutType(r.url)); } catch { /* kein Start-Link */ }
+}
+
 /* ================= Start ================= */
 (async () => {
   await startupLoad();   // erst laden (mit Sicherung vor Updates), dann Sperre prüfen, dann anzeigen
   if (state.lock && PLUGINS.NativeBiometric) showLock();
   render();
   initUpdates();
+  initShortcuts();
   if (!NATIVE && navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
 })();

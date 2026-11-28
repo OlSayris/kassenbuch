@@ -217,3 +217,78 @@ test("Vorlagen: Migration, Gleichheit, Kategorie umbenennen/löschen zieht mit",
   assert.equal(deleted.templates[0].cat, "Sonstiges");
   assert.equal(st.templates[0].cat, "Lebensmittel");   // Original unverändert
 });
+
+test("Umbuchung: zählt zum Kassenstand, nicht als Einnahme/Ausgabe; Migration behält nur true", () => {
+  const x = D.xferEntry(true, 10000, "Sparbuch", "2026-03-10");
+  const e = [mk({ type: "in", amount: 200000, cat: "Gehalt", date: "2026-03-01" }), x];
+  const md = D.monthData(e, m("2026-03"));
+  assert.equal(md.sumOut, 0);
+  assert.equal(md.sumIn, 200000);
+  assert.deepEqual(D.catTotals(md.items), {});
+  assert.equal(D.balanceAt({ entries: e, opening: null }, "2026-03-31"), 190000);
+  assert.equal(x.note, "→ Sparbuch");
+  assert.equal(D.migrateEntry(x).xfer, true);
+  assert.equal("xfer" in D.migrateEntry({ ...x, xfer: "ja" }), false);
+});
+
+test("Prognose: noch fällige Buchungen bis Monatsende und Folgemonate", () => {
+  const st = { opening: { amount: 50000, date: "2026-03-01" }, entries: [
+    mk({ type: "in", amount: 200000, cat: "Gehalt", date: "2026-01-28", repeat: "monthly" }),
+    mk({ amount: 80000, date: "2026-01-01", repeat: "monthly" }),
+    mk({ amount: 1000, date: "2026-03-05" })] };
+  const f = D.forecast(st, "2026-03-10");
+  assert.equal(f.now, 50000 - 80000 - 1000);
+  assert.equal(f.pendingIn, 200000);
+  assert.equal(f.pendingOut, 0);
+  assert.equal(f.count, 1);
+  assert.equal(f.end, 50000 - 80000 - 1000 + 200000);
+  const nx = D.forecastMonths(st, "2026-03-10", 2);
+  assert.equal(nx[0].balance, f.end + 120000);
+  assert.equal(nx[1].t, m("2026-05"));
+});
+
+test("Fixkosten: Monats-/Jahresbetrag, nächste Fälligkeit, beendete Serien fehlen", () => {
+  const e = [mk({ id: "a", amount: 1200, date: "2026-01-15", repeat: "monthly" }),
+    mk({ id: "b", amount: 6000, date: "2025-07-01", repeat: "halfyearly" }),
+    mk({ id: "c", amount: 999, date: "2025-01-01", repeat: "monthly", end: "2025-12" }),
+    mk({ id: "d", type: "in", amount: 300000, cat: "Gehalt", date: "2026-01-28", repeat: "monthly" })];
+  const f = D.fixedCosts(e, "2026-03-20");
+  assert.deepEqual(f.list.map((x) => x.id), ["d", "a", "b"]);
+  assert.equal(f.outMonth, 1200 + 1000);
+  assert.equal(f.outYear, 14400 + 12000);
+  assert.equal(f.inYear, 3600000);
+  assert.equal(f.list.find((x) => x.id === "a").next, "2026-04-15");
+  assert.equal(f.list.find((x) => x.id === "b").next, "2026-07-01");
+  assert.equal(D.nextDue(mk({ date: "2026-03-20" }), "2026-03-20"), "2026-03-20");
+  assert.equal(D.nextDue(mk({ date: "2026-03-19" }), "2026-03-20"), null);
+});
+
+test("Trend: 12 Monate je Kategorie, Durchschnitt ab erster Buchung", () => {
+  const e = [mk({ cat: "Lebensmittel", amount: 30000, date: "2026-01-05" }), mk({ cat: "Lebensmittel", amount: 10000, date: "2026-03-05" }),
+    mk({ cat: "Wohnen", amount: 99999, date: "2026-02-05" })];
+  const tr = D.catTrend(e, "out", "Lebensmittel", m("2026-03"), 12);
+  assert.equal(tr.months.length, 12);
+  assert.equal(tr.months[11].sum, 10000);
+  assert.equal(tr.avg, Math.round(40000 / 3));
+  assert.equal(tr.max, 30000);
+  assert.equal(D.catTrend([], "out", "X", m("2026-03")).avg, 0);
+});
+
+test("Aufteilen: Teilbetrag in andere Kategorie, ungültige Teile abgelehnt", () => {
+  const p = { type: "out", amount: 8000, cat: "Lebensmittel", note: "Rewe", date: "2026-03-01", repeat: "none" };
+  const [a, b] = D.splitEntry(p, 2000, "Haushalt");
+  assert.equal(a.amount, 6000); assert.equal(a.cat, "Lebensmittel");
+  assert.equal(b.amount, 2000); assert.equal(b.cat, "Haushalt"); assert.equal(b.note, "Rewe");
+  assert.equal(D.splitEntry(p, 8000, "Haushalt"), null);
+  assert.equal(D.splitEntry(p, 0, "Haushalt"), null);
+  assert.equal(p.amount, 8000);
+});
+
+test("CSV-Export: Semikolon, Komma, Ausgaben negativ, Formeln und Sonderzeichen entschärft", () => {
+  const items = D.monthData([mk({ amount: 1250, cat: "Lebensmittel", note: "=SUMME(A1)", date: "2026-03-02" }),
+    mk({ type: "in", amount: 123456, cat: "Gehalt", note: 'Lohn; "März"', date: "2026-03-01" })], m("2026-03")).items;
+  const lines = D.toCsv(items).split("\r\n");
+  assert.equal(lines[0], "Datum;Art;Kategorie;Notiz;Betrag");
+  assert.equal(lines[1], '01.03.2026;Einnahme;Gehalt;"Lohn; ""März""";1234,56');
+  assert.equal(lines[2], "02.03.2026;Ausgabe;Lebensmittel;'=SUMME(A1);-12,50");
+});

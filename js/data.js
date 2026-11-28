@@ -49,7 +49,8 @@ function migrateEntry(e) {
           note: r.note || "", date: r.date || today(), repeat: "none", end: null, schemaVersion: 2 };
   }
   if (r.schemaVersion < 3) r = { ...r, skip: [], schemaVersion: 3 };   // v3: ausgelassene Monate einer Serie
-  return r;
+  const { xfer, ...rest } = r;                                          // Umbuchung: nur echtes true behalten
+  return xfer === true ? { ...rest, xfer: true } : rest;
 }
 const isValid = (e) => !!e && typeof e.id === "string" && e.id.length > 0 && (e.type === "in" || e.type === "out")
   && Number.isInteger(e.amount) && e.amount > 0
@@ -127,15 +128,16 @@ const countUntilDate = (e, iso) => {
   return countUntil(e, t - 1) + (occursIn(e, t) && occDay(e, t) <= iso ? 1 : 0);
 };
 
-/** Alle Vorkommen im Monat t (neueste zuerst) mit Summen */
+/** Alle Vorkommen im Monat t (neueste zuerst) mit Summen.
+    Umbuchungen (xfer) zählen zum Kassenstand, aber nicht als Einnahme/Ausgabe. */
 function monthData(entries, t) {
   const items = entries.filter((e) => occursIn(e, t)).map((e) => ({ ...e, day: occDay(e, t), t }))
     .sort((a, b) => b.day.localeCompare(a.day));
-  const total = (type) => items.filter((e) => e.type === type).reduce((s, e) => s + e.amount, 0);
+  const total = (type) => items.filter((e) => e.type === type && !e.xfer).reduce((s, e) => s + e.amount, 0);
   return { t, items, sumIn: total("in"), sumOut: total("out") };
 }
-/** Ausgaben je Kategorie */
-const catTotals = (items) => items.filter((e) => e.type === "out")
+/** Ausgaben je Kategorie (ohne Umbuchungen) */
+const catTotals = (items) => items.filter((e) => e.type === "out" && !e.xfer)
   .reduce((acc, e) => ({ ...acc, [e.cat]: (acc[e.cat] || 0) + e.amount }), {});
 
 /* ---------- Kassenstand ---------- */
@@ -190,7 +192,7 @@ function deleteOcc(entries, id, t, scope) {
 /** Häufige einmalige Buchungen der letzten 120 Tage (mind. 2×), ohne Kontoabgleich */
 function quickSuggestions(entries, isoToday, n = 6) {
   const since = addDays(isoToday, -120), groups = {};
-  entries.filter((e) => e.repeat === "none" && e.note !== KONTOABGLEICH && e.date >= since && e.date <= isoToday)
+  entries.filter((e) => e.repeat === "none" && !e.xfer && e.note !== KONTOABGLEICH && e.date >= since && e.date <= isoToday)
     .forEach((e) => {
       const k = [e.type, e.cat, e.note, e.amount].join("|");
       const g = groups[k] || { type: e.type, cat: e.cat, note: e.note, amount: e.amount, count: 0, last: "" };
@@ -242,6 +244,7 @@ function deleteCat(st, type, name) {
 function recentNotes(entries, n = 5) {
   const out = [];
   for (let i = entries.length - 1; i >= 0 && out.length < n; i--) {
+    if (entries[i].xfer) continue;   // „→ Sparbuch“ ist keine sinnvolle Notiz-Vorlage
     const note = String(entries[i].note || "").trim();
     if (note && note !== KONTOABGLEICH && !out.includes(note)) out.push(note);
   }
@@ -252,6 +255,84 @@ const isTemplate = (t) => !!t && typeof t.id === "string" && t.id.length > 0 && 
   && typeof t.note === "string" && Object.hasOwn(STEP, t.repeat);
 /** Gleiche Vorlage schon vorhanden? (gleiche Art, Betrag, Kategorie, Notiz, Häufigkeit) */
 const sameTemplate = (a, b) => a.type === b.type && a.amount === b.amount && a.cat === b.cat && a.note === b.note && a.repeat === b.repeat;
+
+/* ---------- Prognose ---------- */
+/** Kassenstand heute und am Monatsende, dazwischen noch fällige Buchungen (z. B. Daueraufträge) */
+function forecast(st, isoToday) {
+  const t = monthIdx(isoToday), md = monthData(st.entries, t);
+  const pending = md.items.filter((e) => e.day > isoToday && !e.xfer);
+  const sum = (type) => pending.filter((e) => e.type === type).reduce((s, e) => s + e.amount, 0);
+  return { now: balanceAt(st, isoToday), end: balanceAt(st, lastDay(t)), pendingIn: sum("in"), pendingOut: sum("out"),
+           count: pending.length, left: md.sumIn - md.sumOut };
+}
+/** Kassenstand am Ende der nächsten n Monate (nach Monat von isoToday) */
+const forecastMonths = (st, isoToday, n = 3) => Array.from({ length: n }, (_, i) => {
+  const t = monthIdx(isoToday) + i + 1;
+  return { t, balance: balanceAt(st, lastDay(t)) };
+});
+
+/* ---------- Fixkosten ---------- */
+/** Nächstes Vorkommen (Datum ≥ isoToday) einer Buchung/Serie oder null */
+function nextDue(e, isoToday) {
+  const t0 = monthIdx(isoToday);
+  for (let t = Math.max(t0, monthIdx(e.date)); t <= t0 + 24; t++) {
+    if (occursIn(e, t) && occDay(e, t) >= isoToday) return occDay(e, t);
+  }
+  return null;
+}
+/** Aktive Serien mit Betrag pro Monat (Ø) und pro Jahr, nach Monatsbetrag sortiert, plus Summen */
+function fixedCosts(entries, isoToday) {
+  const now = monthIdx(isoToday);
+  const list = entries.filter((e) => e.repeat !== "none" && !e.xfer && endIdx(e) >= now)
+    .map((e) => ({ ...e, perMonth: Math.round(e.amount / STEP[e.repeat]), perYear: Math.round((e.amount * 12) / STEP[e.repeat]),
+                   next: nextDue(e, isoToday) }))
+    .sort((a, b) => b.perMonth - a.perMonth);
+  const total = (type, k) => list.filter((e) => e.type === type).reduce((s, e) => s + e[k], 0);
+  return { list, inMonth: total("in", "perMonth"), outMonth: total("out", "perMonth"),
+           inYear: total("in", "perYear"), outYear: total("out", "perYear") };
+}
+
+/* ---------- Trends ---------- */
+/** Summe einer Kategorie in den n Monaten bis einschließlich tEnd, mit Durchschnitt (nur Monate ab erster Buchung) */
+function catTrend(entries, type, cat, tEnd, n = 12) {
+  const months = Array.from({ length: n }, (_, i) => {
+    const t = tEnd - n + 1 + i;
+    const sum = monthData(entries, t).items.filter((e) => e.type === type && e.cat === cat && !e.xfer).reduce((s, e) => s + e.amount, 0);
+    return { t, sum };
+  });
+  const first = months.findIndex((m) => m.sum > 0);
+  const used = first < 0 ? [] : months.slice(first);
+  const avg = used.length ? Math.round(used.reduce((s, m) => s + m.sum, 0) / used.length) : 0;
+  return { months, avg, max: Math.max(0, ...months.map((m) => m.sum)) };
+}
+
+/* ---------- Aufteilen & Umbuchen ---------- */
+/** Buchung p in zwei teilen: Teilbetrag part geht an Kategorie cat. null, wenn der Teil nicht kleiner als der Betrag ist. */
+function splitEntry(p, part, cat) {
+  if (!Number.isInteger(part) || part <= 0 || part >= p.amount || !cat) return null;
+  return [{ ...p, amount: p.amount - part }, { ...p, amount: part, cat }];
+}
+const UMBUCHUNG = "Umbuchung";
+/** Umbuchung Kassenbuch ↔ anderes Konto als Buchung: zählt zum Kassenstand, nicht als Einnahme/Ausgabe */
+const xferEntry = (fromCash, amount, accountName, date) => ({ id: uid(), type: fromCash ? "out" : "in", amount, cat: UMBUCHUNG,
+  note: fromCash ? `→ ${accountName}` : `← ${accountName}`, date, repeat: "none", end: null, skip: [], xfer: true, schemaVersion: SCHEMA });
+
+/* ---------- CSV-Export ---------- */
+// Texte, die Excel als Formel lesen würde (=, +, -, @), mit ' entschärfen; ; " und Zeilenumbrüche in Anführungszeichen
+const csvText = (s) => {
+  const v = /^[=+\-@\t\r]/.test(String(s)) ? "'" + s : String(s);
+  return /[;"\n\r]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v;
+};
+const csvMoney = (c) => (c < 0 ? "-" : "") + (Math.abs(c) / 100).toFixed(2).replace(".", ",");
+/** Vorkommen (mit .day) → CSV für Excel (Semikolon, Komma als Dezimalzeichen, Ausgaben negativ) */
+function toCsv(items) {
+  const rows = [...items].sort((a, b) => a.day.localeCompare(b.day)).map((e) => {
+    const [y, m, d] = e.day.split("-");
+    const art = e.xfer ? "Umbuchung" : e.type === "in" ? "Einnahme" : "Ausgabe";
+    return [`${d}.${m}.${y}`, art, csvText(e.cat), csvText(e.note || ""), csvMoney(signed(e))].join(";");
+  });
+  return ["Datum;Art;Kategorie;Notiz;Betrag", ...rows].join("\r\n") + "\r\n";
+}
 
 /* ---------- Sicherungen ---------- */
 /** Dateiname einer Sicherung, z. B. kassenbuch-2026-11-28.json oder kassenbuch-2026-11-28-vor-1.5.7.json */
@@ -278,5 +359,6 @@ if (typeof module !== "undefined") {
   module.exports = { SCHEMA, KONTOABGLEICH, STEP, DEFAULT_CATS, monthIdx, ymOf, toIso, lastDay, addDays, parseAmount,
     parseSigned, migrate, migrateEntry, isValid, countUntil, occursIn, occDay, monthData, catTotals, balanceAt,
     reconcileEntry, applyEdit, deleteOcc, quickSuggestions, search, renameCat, deleteCat, backupName, backupsToDelete,
-    backupLabel, entryCount, REP_LABEL, recentNotes, isTemplate, sameTemplate };
+    backupLabel, entryCount, REP_LABEL, recentNotes, isTemplate, sameTemplate, forecast, forecastMonths, nextDue,
+    fixedCosts, catTrend, splitEntry, xferEntry, UMBUCHUNG, toCsv };
 }

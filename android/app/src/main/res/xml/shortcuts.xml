@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App-Kurzbefehle: langes Drücken aufs App-Symbol → „Neue Ausgabe“ / „Neue Einnahme“ -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut android:shortcutId="out" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_out_short" android:shortcutLongLabel="@string/shortcut_out_long">
+        <intent android:action="android.intent.action.VIEW" android:data="kassenbuch://neu/out"
+            android:targetPackage="io.github.olsayris.kassenbuch" android:targetClass="io.github.olsayris.kassenbuch.MainActivity" />
+    </shortcut>
+    <shortcut android:shortcutId="in" android:enabled="true" android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_in_short" android:shortcutLongLabel="@string/shortcut_in_long">
+        <intent android:action="android.intent.action.VIEW" android:data="kassenbuch://neu/in"
+            android:targetPackage="io.github.olsayris.kassenbuch" android:targetClass="io.github.olsayris.kassenbuch.MainActivity" />
+    </shortcut>
+</shortcuts>

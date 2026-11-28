@@ -4,4 +4,8 @@
     <string name="title_activity_main">Kassenbuch</string>
     <string name="package_name">io.github.olsayris.kassenbuch</string>
     <string name="custom_url_scheme">io.github.olsayris.kassenbuch</string>
+    <string name="shortcut_out_short">Ausgabe</string>
+    <string name="shortcut_out_long">Neue Ausgabe</string>
+    <string name="shortcut_in_short">Einnahme</string>
+    <string name="shortcut_in_long">Neue Einnahme</string>
 </resources>

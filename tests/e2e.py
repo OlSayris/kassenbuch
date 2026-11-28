@@ -176,6 +176,112 @@ with sync_playwright() as p:
     expect(page.locator("#list li[data-id]").first).to_be_visible()
     step(f"Automatische Sicherung vorhanden ({len(backups)}) und Wiederherstellung nach Datenverlust")
 
+    # ---------- Neue Funktionen (1.5.10) in frischem Kontext ----------
+    ctx2 = browser.new_context(viewport={"width": 360, "height": 780}, locale="de-DE", has_touch=True, accept_downloads=True)
+    page = ctx2.new_page()
+    page.on("console", lambda m: errors.append(m.text) if m.type == "error" else None)
+    page.on("pageerror", lambda e: errors.append(str(e)))
+    page.on("dialog", lambda d: d.accept())
+    page.goto(URL + "?neu=in")                          # PWA-Kurzbefehl „Neue Einnahme“
+    page.wait_for_load_state("networkidle")
+    expect(page.locator("#sheet")).to_have_attribute("open", "")
+    expect(page.locator("#typeSeg button.on")).to_have_text("Einnahme")
+    assert "neu=" not in page.url, "Kurzbefehl-Parameter bleibt in der Adresse"
+    page.fill("#amount", "2000")
+    page.click("#repSeg [data-rep=monthly]")
+    page.click("#tiles button:has-text('Gehalt')")
+    page.click("#btnSave")
+    step("Kurzbefehl ?neu=in öffnet direkt „Neue Einnahme“")
+
+    page.click("#fab")
+    page.fill("#amount", "80")
+    page.fill("#note", "Großeinkauf")
+    page.click("#tiles button:has-text('Lebensmittel')")
+    page.click("#btnSplit")
+    page.click("#askBtns button:has-text('Freizeit')")
+    page.fill("#inpFields input", "20")
+    page.click("#inpForm button[type=submit]")
+    expect(page.locator("#list li:has-text('Großeinkauf')")).to_have_count(2)
+    expect(page.locator("#list li:has-text('Großeinkauf')").first).to_contain_text("60,00")
+    expect(page.locator("#sumOut")).to_have_text("80,00 €")
+    step("Buchung aufteilen: 60 € Lebensmittel + 20 € Freizeit")
+
+    add_entry(page, "750", "Wohnen", "Miete", repeat="monthly")
+    expect(page.locator("#fixedLinkM")).to_contain_text("750,00 € pro Monat")
+    page.click("#fixedLinkM button")
+    expect(page.locator("#fixedView")).to_be_visible()
+    expect(page.locator("#title")).to_have_text("Fixkosten")
+    expect(page.locator("#fxOut li")).to_contain_text("Miete")
+    expect(page.locator("#fxSum")).to_contain_text("9.000,00 €")
+    page.screenshot(path=os.path.join(SHOTS, "fixkosten.png"), full_page=True)
+    page.click("#fxOut li:has-text('Miete')")
+    expect(page.locator("#sheetTitle")).to_have_text("Buchung bearbeiten")
+    page.keyboard.press("Escape")
+    page.evaluate("handleBack()")                      # Android-Zurück-Taste
+    expect(page.locator("#monthView")).to_be_visible()
+    step("Fixkosten-Übersicht (Monat/Jahr), Antippen öffnet die Serie, Zurück")
+
+    page.click("#tabbar [data-view=accounts]")
+    page.click("#btnAccAdd")
+    inputs = page.locator("#inpFields input:not([type=hidden])")
+    inputs.nth(0).fill("Sparbuch")
+    inputs.nth(1).fill("1000")
+    page.click("#inpForm button[type=submit]")
+    page.click("#btnXfer")
+    page.click("#askBtns button:has-text('Kassenbuch')")
+    page.click("#askBtns button:has-text('Sparbuch')")
+    page.fill("#inpFields input", "100")
+    page.click("#inpForm button[type=submit]")
+    expect(page.locator("#accList li:has-text('Sparbuch')")).to_contain_text("1.100,00 €")
+    expect(page.locator("#aFcast")).to_contain_text("Prognose Kassenbuch")
+    page.screenshot(path=os.path.join(SHOTS, "konten-prognose.png"), full_page=True)
+    page.click("#tabbar [data-view=month]")
+    expect(page.locator("#list li:has-text('Sparbuch')")).to_contain_text("↔️")
+    expect(page.locator("#sumOut")).to_have_text("830,00 €")      # Umbuchung zählt nicht als Ausgabe
+    step("Umbuchung Kassenbuch → Sparbuch, keine Ausgabe, Prognose im Konten-Reiter")
+
+    page.click("#tabbar [data-view=year]")
+    expect(page.locator("#trAvg")).to_contain_text("Ø")
+    page.select_option("#trCat", "in|Gehalt")
+    expect(page.locator("#trAvg")).to_contain_text("2.000,00 €")
+    page.screenshot(path=os.path.join(SHOTS, "trend.png"), full_page=True)
+    step("Trend je Kategorie (12 Monate) im Jahr")
+
+    page.click("#gear")
+    with page.expect_download() as dl:
+        page.click("#btnCsv")
+        page.click("#askBtns button:has-text('Dieses Jahr')")
+    csv = open(dl.value.path(), encoding="utf-8-sig").read()
+    assert csv.startswith("Datum;Art;Kategorie;Notiz;Betrag"), csv[:60]
+    assert "Ausgabe;Lebensmittel;Großeinkauf;-60,00" in csv, csv
+    assert "Umbuchung;Umbuchung" in csv, csv
+    step("CSV-Export (Excel) mit Umlauten und negativen Ausgaben")
+
+    bank = os.path.join(SHOTS, "sparkasse-test.csv")
+    d1 = page.evaluate("today().split('-').reverse().join('.')")
+    with open(bank, "w", encoding="cp1252") as f:
+        f.write('"Auftragskonto";"Buchungstag";"Valutadatum";"Buchungstext";"Verwendungszweck";"Beguenstigter/Zahlungspflichtiger";"Betrag";"Waehrung"\n')
+        f.write(f'"DE1";"{d1}";"{d1}";"LASTSCHRIFT";"Einkauf";"REWE Markt Müller";"-23,45";"EUR"\n')
+        f.write(f'"DE1";"{d1}";"{d1}";"GUTSCHRIFT";"Lohn";"Firma GmbH";"2000,00";"EUR"\n')
+        f.write(f'"DE1";"{d1}";"{d1}";"KARTE";"Kino";"Cinema";"-9,00";"EUR"\n')
+    page.set_input_files("#bankFile", bank)
+    expect(page.locator("#imp")).to_have_attribute("open", "")
+    expect(page.locator("#impList li")).to_have_count(3)
+    rewe = page.locator("#impList li:has-text('REWE')")
+    expect(rewe.locator("select")).to_have_value("Lebensmittel")
+    expect(page.locator("#impList li:has-text('Firma')")).to_have_class("dup")   # Gehalt ist schon als Serie da
+    page.screenshot(path=os.path.join(SHOTS, "bank-import.png"))
+    page.click("#impOk")
+    expect(page.locator("#list li:has-text('REWE Markt Müller')")).to_have_count(1)
+    expect(page.locator("#list li:has-text('Cinema')")).to_have_count(1)
+    expect(page.locator("#list li:has-text('Firma')")).to_have_count(0)
+    step("Kontoauszug-Import (Sparkasse, Windows-1252): Vorschlag, Duplikat abgewählt")
+
+    width = page.evaluate("document.documentElement.scrollWidth")
+    assert width <= 360, f"Horizontales Scrollen: {width}px"
+    page.screenshot(path=os.path.join(SHOTS, "monat-neu.png"), full_page=True)
+    step("Monatsansicht mit Prognose, kein horizontales Scrollen")
+
     browser.close()
 
 if errors:

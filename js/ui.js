@@ -35,7 +35,7 @@ function save() {
 const setState = (patch) => { state = { ...state, ...patch }; save(); render(); };
 
 let cur = monthIdx(today());        // angezeigter Monat
-let view = "month";                 // month | year | search | more
+let view = "month";                 // month | year | search | budget | accounts | settings | fixed
 let form = { type: "out", repeat: "none", edit: null };
 const catIcon = (type, name) => ((state.cats[type] || []).find(([n]) => n === name) || [])[1] || "•";
 
@@ -106,7 +106,7 @@ function setMoney(sel, cents) {
 
 /* ================= Gesamt-Render ================= */
 function render() {
-  ["month", "year", "search", "budget", "accounts", "settings"].forEach((v) => { $(`#${v}View`).hidden = view !== v; });
+  ["month", "year", "search", "budget", "accounts", "settings", "fixed"].forEach((v) => { $(`#${v}View`).hidden = view !== v; });
   const nav = view === "month" || view === "year";
   $("#prev").hidden = !nav; $("#next").hidden = !nav;
   $("#fab").hidden = view !== "month" && view !== "year";
@@ -118,6 +118,7 @@ function render() {
   else if (view === "search") renderSearch();
   else if (view === "budget") renderBudgetView();
   else if (view === "accounts") renderAccounts();
+  else if (view === "fixed") renderFixedView();
   else renderSettings();
 }
 
@@ -130,6 +131,8 @@ function renderMonth() {
   $("#cmpOut").innerHTML = prev.sumOut ? "vs. Vormonat" + cmpHtml(pct(md.sumOut, prev.sumOut)) : "";
   setMoney("#saldo", md.sumIn - md.sumOut);
   renderBudget(md.sumOut);
+  renderForecast();
+  renderFixedLink($("#fixedLinkM"));
   renderCatBars($("#cats"), catTotals(md.items), catTotals(prev.items), true, "Ausgaben nach Kategorie");
   renderList($("#list"), md.items, true);
 }
@@ -153,7 +156,7 @@ function renderCatBars(el, totals, prevTotals, withBudget, title) {
     const v = totals[c] || 0, b = budgets[c] || 0, ratio = b ? v / b : v / max;
     const cls = b && v > b ? " over" : b && v >= b * 0.8 ? " warn" : "";
     const right = b ? `${fmt(v)} / ${fmt(b)}` : fmt(v);
-    return `<button class="cat${cls}" data-i="${i}"><div class="row"><span>${esc(catIcon("out", c))} ${esc(c)}</span>`
+    return `<button class="cat${cls}" data-i="${i}" data-c="${esc(c)}"><div class="row"><span>${esc(catIcon("out", c))} ${esc(c)}</span>`
       + `<span>${right}${v ? cmpHtml(pct(v, prevTotals[c] || 0)) : ""}</span></div>`
       + `<div class="track"><div class="fill" style="width:${Math.min(100, ratio * 100)}%"></div></div></button>`;
   }).join("");
@@ -164,7 +167,8 @@ function renderCatBars(el, totals, prevTotals, withBudget, title) {
 function entryRow(e, withDate) {
   const rep = e.repeat !== "none" ? `, ↻ ${REP_LABEL[e.repeat]}` : "";
   const date = withDate ? new Date(e.day + "T12:00:00").toLocaleDateString("de-DE", { dateStyle: "medium" }) + ", " : "";
-  return `<li class="tap" data-id="${esc(e.id)}" data-t="${e.t}"><span class="ico">${esc(catIcon(e.type, e.cat))}</span>`
+  const ico = e.xfer ? "↔️" : catIcon(e.type, e.cat);
+  return `<li class="tap" data-id="${esc(e.id)}" data-t="${e.t}"><span class="ico">${esc(ico)}</span>`
     + `<div class="txt"><div>${esc(e.note || e.cat)}</div><div class="mut">${date}${esc(e.cat)}${rep}</div></div>`
     + `<span class="amt ${e.type === "in" ? "in" : ""}">${e.type === "in" ? "+" : "−"}${fmt(e.amount)}</span></li>`;
 }
@@ -236,37 +240,22 @@ function renderYear() {
     }).join("");
   renderCatBars($("#yCats"), catTotals(months.flatMap((m) => m.items)), catTotals(prevYear.flatMap((m) => m.items)),
     false, `Ausgaben ${y} nach Kategorie (vs. Vorjahr)`);
-  renderFixed(now);
+  // Kategorie antippen → deren Trend unten anzeigen
+  $("#yCats").onclick = (e) => { const b = e.target.closest("button[data-c]"); if (b) showTrend("out", b.dataset.c); };
+  renderTrend(Math.min(now, y * 12 + 11));
+  renderFixedLink($("#fixedLinkY"));
 }
 $("#chart").onclick = (e) => { const b = e.target.closest("button[data-t]"); if (b) { cur = +b.dataset.t; switchView("month"); } };
 $("#yMonths").onclick = (e) => {
   const b = e.target.closest("button[data-t]"); if (!b) return;
   cur = +b.dataset.t; switchView("month");
 };
-/** Aktive wiederkehrende Zahlungen, umgerechnet auf einen Monatsdurchschnitt */
-function renderFixed(now) {
-  const act = state.entries.filter((e) => e.repeat !== "none" && (!e.end || monthIdx(e.end + "-01") >= now));
-  $("#fixed").hidden = !act.length;
-  const perMonth = (e) => Math.round(e.amount / STEP[e.repeat]);
-  const total = (type) => act.filter((e) => e.type === type).reduce((s, e) => s + perMonth(e), 0);
-  const fIn = total("in"), fOut = total("out");
-  $("#fixed").innerHTML = `<div class="mut">Wiederkehrende Zahlungen · Ø pro Monat</div>`
-    + `<div class="grid" style="margin:8px 0"><div><span class="mut">Fix rein</span><b class="in">${fmt(fIn)}</b></div>`
-    + `<div><span class="mut">Fix raus</span><b>${fmt(fOut)}</b></div>`
-    + `<div><span class="mut">Bleibt frei</span><b class="${fIn - fOut < 0 ? "neg" : ""}">${fmt(fIn - fOut)}</b></div></div><ul>`
-    + [...act].sort((a, b) => perMonth(b) - perMonth(a)).map((e) =>
-      `<li><span class="ico">${esc(catIcon(e.type, e.cat))}</span><div class="txt"><div>${esc(e.note || e.cat)}</div>`
-      + `<div class="mut">${REP_LABEL[e.repeat]} seit ${e.date.slice(5, 7)}/${e.date.slice(0, 4)}`
-      + `${e.end ? " bis " + e.end.slice(5) + "/" + e.end.slice(0, 4) : ""}</div></div>`
-      + `<span class="amt ${e.type === "in" ? "in" : ""}">${e.type === "in" ? "+" : "−"}${fmt(e.amount)}</span></li>`).join("")
-    + `</ul>`;
-}
-
 /* ================= Navigation: untere Leiste, Lupe, Zahnrad, Zurück-Taste ================= */
 function switchView(v) { view = v; window.scrollTo(0, 0); render(); }
 $("#tabbar").onclick = (e) => { const b = e.target.closest("button"); if (b) switchView(b.dataset.view); };
 let lastView = "month";   // Lupe/Zahnrad: öffnen, erneut tippen = zurück zur vorherigen Ansicht
-const toggleView = (v) => { if (view === v) switchView(lastView); else { if (view !== "search" && view !== "settings") lastView = view; switchView(v); } };
+const SIDE_VIEWS = ["search", "settings", "fixed"];   // Nebenansichten: „zurück“ führt zur vorherigen Ansicht
+const toggleView = (v) => { if (view === v) switchView(lastView); else { if (!SIDE_VIEWS.includes(view)) lastView = view; switchView(v); } };
 $("#gear").onclick = () => toggleView("settings");
 $("#searchBtn").onclick = () => toggleView("search");
 /** Android-Zurück-Taste: oberster Dialog zu → Lupe/Zahnrad zurück → zur Monatsansicht → App beenden.
@@ -275,7 +264,7 @@ function handleBack() {
   const open = [...document.querySelectorAll("dialog[open]")].pop();   // im DOM zuletzt = oben
   if (open) { open.close(); return true; }
   if (!$("#lock").hidden) return false;
-  if (view === "search" || view === "settings") { switchView(lastView); return true; }
+  if (SIDE_VIEWS.includes(view)) { switchView(lastView); return true; }
   if (view !== "month") { switchView("month"); return true; }
   return false;
 }
@@ -315,11 +304,12 @@ async function quickNewCategory() {
   }
   renderTiles(name);
 }
-/** edit = {id, t}: Buchung bearbeiten. copy = Buchung als Vorlage für eine neue (Datum heute). Sonst leer. */
-function openSheet(edit, copy) {
+/** edit = {id, t}: Buchung bearbeiten. copy = Buchung als Vorlage für eine neue (Datum heute). Sonst leer;
+    type = "in" | "out" für eine neue Buchung (App-Kurzbefehl). */
+function openSheet(edit, copy, type) {
   const e = edit && state.entries.find((x) => x.id === edit.id);
   const src = e || copy || null;
-  form = { type: src ? src.type : "out", repeat: e ? e.repeat : "none", edit: e ? edit : null };
+  form = { type: src ? src.type : type === "in" ? "in" : "out", repeat: e ? e.repeat : "none", edit: e ? edit : null };
   setSeg("#typeSeg", "type", form.type); setSeg("#repSeg", "rep", form.repeat);
   renderTiles(src ? src.cat : null);
   $("#sheetTitle").textContent = e ? "Buchung bearbeiten" : copy ? "Kopie – Datum prüfen und speichern" : "Neue Buchung";
@@ -330,6 +320,7 @@ function openSheet(edit, copy) {
   renderQuick(!src);
   renderNoteChips();
   $("#btnCopy").hidden = !e; $("#btnDelete").hidden = !e;   // „Als Vorlage“ gibt es immer
+  $("#btnSplit").hidden = !!e && (e.repeat !== "none" || !!e.xfer);   // Serien und Umbuchungen nicht aufteilen
   $("#btnSave").textContent = e ? "Änderung speichern" : "Speichern";
   if (!$("#sheet").open) $("#sheet").showModal();
   $("#sheet").scrollTop = 0;
@@ -376,6 +367,27 @@ $("#btnTemplate").onclick = () => {
   save();
   toast("⭐ Als Vorlage gespeichert – beim Erfassen oben auswählbar");
 };
+/** Aufteilen: Teilbetrag in eine zweite Kategorie, Rest bleibt in der gewählten (z. B. Einkauf: Lebensmittel + Haushalt) */
+$("#btnSplit").onclick = async () => {
+  const amount = parseAmount($("#amount").value), date = $("#date").value || today();
+  if (isNaN(amount)) { toast("Zuerst den Gesamtbetrag eingeben"); return shake($("#amount")); }
+  if (!form.cat) { toast("Zuerst die Haupt-Kategorie wählen"); return shake($("#tiles")); }
+  const base = { type: form.type, amount, cat: form.cat, note: $("#note").value.trim(), date, repeat: form.repeat };
+  const others = state.cats[form.type].filter(([n]) => n !== form.cat);
+  const cat = await ask(`${fmt(amount)} aufteilen: Welche zweite Kategorie?`, others.map(([n, i]) => [n, `${i} ${n}`]));
+  if (!cat) return;
+  const r = await inputBox(`Betrag für ${cat}`, [{ label: `Teilbetrag in € (Rest bleibt bei ${form.cat})`, value: "", mode: "decimal" }]);
+  if (!r) return;
+  const parts = splitEntry(base, parseAmount(r[0]), cat);
+  if (!parts) return toast(`Teilbetrag muss zwischen 0 und ${fmt(amount)} liegen`);
+  const [main, part] = parts, neu = (p) => ({ id: uid(), ...p, end: null, skip: [], schemaVersion: SCHEMA });
+  const entries = form.edit ? [...applyEdit(state.entries, form.edit.id, form.edit.t, main, "all"), neu(part)]
+    : [...state.entries, neu(main), neu(part)];
+  cur = monthIdx(date);
+  $("#sheet").close();
+  setState({ entries });
+  toast(`Aufgeteilt: ${fmt(main.amount)} ${main.cat} + ${fmt(part.amount)} ${part.cat}`);
+};
 function addEntry(p) {
   const entry = { id: uid(), ...p, end: null, skip: [], schemaVersion: SCHEMA };
   cur = monthIdx(p.date);
@@ -410,6 +422,8 @@ $("#btnSave").onclick = async () => {
   if (!form.edit) return addEntry(patch);
   const { id, t } = form.edit, e = state.entries.find((x) => x.id === id);
   if (!e) return $("#sheet").close();
+  // Umbuchung bleibt nur Umbuchung, solange Kategorie und Richtung gleich bleiben (sonst normale Ein-/Ausgabe)
+  if (e.xfer) patch.xfer = form.cat === UMBUCHUNG && form.type === e.type;
   let scope = "all";
   if (e.repeat !== "none") {
     scope = await ask("Änderung übernehmen für:", [["this", "Nur diesen Monat"], ["future", "Ab diesem Monat"], ["all", "Alle Monate (ganze Serie)"]]);

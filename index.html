@@ -188,6 +188,21 @@
            padding:10px 16px; border-radius:12px; font-size:.9rem; max-width:90vw; z-index:60; pointer-events:none;
            opacity:0; visibility:hidden; transition:opacity .25s, transform .25s, visibility 0s .25s; }
   #toast.show { opacity:1; visibility:visible; transform:translate(-50%,0); transition:opacity .25s, transform .25s; }
+  /* ---------- Prognose, Fixkosten, Trend, Bank-Import ---------- */
+  .fcast { margin-top:12px; font-size:.9rem; color:var(--mut); }
+  .fcast b { color:var(--fg); }
+  .linkcard { display:flex; width:100%; justify-content:space-between; align-items:center; text-align:left; gap:8px; }
+  .linkcard .go { color:var(--acc); font-size:1.4rem; }
+  .chart.one .col i { background:var(--c-out); }
+  .chart.one.in .col i { background:var(--c-in); }
+  .avgline { font-size:.9rem; margin:4px 0 8px; }
+  #imp { max-height:94vh; display:none; flex-direction:column; }
+  #imp[open] { display:flex; }
+  #impList { overflow-y:auto; flex:1; margin:8px 0; }
+  #impList li { align-items:flex-start; gap:8px; }
+  #impList input[type=checkbox] { width:22px; height:22px; min-height:0; margin-top:4px; flex:0 0 22px; accent-color:var(--acc); }
+  #impList select { margin-top:4px; padding:4px 8px; min-height:36px; font-size:.85rem; }
+  #impList li.dup .txt { opacity:.6; }
   /* ---------- Eingabedialog ---------- */
   #inp { margin:auto; border-radius:20px; max-width:400px; width:calc(100% - 32px); }
   #inp label { display:block; margin-top:10px; }
@@ -219,9 +234,11 @@
         <div><span class="mut">Ausgaben</span><br><b id="sumOut"></b> <small class="mut" id="cmpOut"></small></div>
       </div>
       <div id="budget"></div>
+      <p class="fcast" id="fcast"></p>
     </section>
     <section class="card ledger"><ul id="list"></ul></section>
     <section class="card" id="cats"></section>
+    <section class="card" id="fixedLinkM"></section>
   </div>
 
   <!-- ===== Jahr ===== -->
@@ -241,7 +258,24 @@
     </section>
     <section class="card"><div class="mut">Monate</div><div id="yMonths"></div></section>
     <section class="card" id="yCats"></section>
-    <section class="card" id="fixed"></section>
+    <section class="card" id="trend">
+      <h2>Trend je Kategorie (12 Monate)</h2>
+      <select id="trCat" aria-label="Kategorie für den Trend"></select>
+      <p class="avgline" id="trAvg"></p>
+      <div class="chart one" id="trChart"></div>
+      <div class="axis" id="trAxis"></div>
+    </section>
+    <section class="card" id="fixedLinkY"></section>
+  </div>
+
+  <!-- ===== Fixkosten (aus Monat/Jahr erreichbar) ===== -->
+  <div id="fixedView" hidden>
+    <section class="card">
+      <div class="grid" id="fxSum"></div>
+      <p class="mut" style="margin-top:8px">Alle wiederkehrenden Buchungen. Antippen zum Ändern oder Beenden.</p>
+    </section>
+    <section class="card"><h2>Ausgaben</h2><ul id="fxOut"></ul></section>
+    <section class="card" id="fxInCard"><h2>Einnahmen</h2><ul id="fxIn"></ul></section>
   </div>
 
   <!-- ===== Suche (Lupe oben) ===== -->
@@ -279,8 +313,12 @@
       <h2>Konten</h2>
       <p class="mut" style="margin-bottom:4px">Konto antippen, um den Stand zu ändern.</p>
       <ul id="accList"></ul>
-      <button class="link" id="btnAccAdd">+ Konto hinzufügen (z. B. Sparbuch)</button>
+      <div class="row" style="justify-content:flex-start;flex-wrap:wrap">
+        <button class="link" id="btnAccAdd">+ Konto hinzufügen (z. B. Sparbuch)</button>
+        <button class="link" id="btnXfer">↔️ Umbuchen</button>
+      </div>
     </section>
+    <section class="card" id="aFcast"></section>
     <section class="card">
       <h2>Sparziele</h2>
       <div id="goalList"></div>
@@ -312,9 +350,13 @@
         <button class="link" id="btnExport">Export (Backup)</button><button class="link" id="btnImport">Import</button>
         <button class="link" id="btnUpdate">Nach Updates suchen</button>
         <button class="link" id="btnRestore">Sicherung wiederherstellen</button>
+        <button class="link" id="btnCsv">Export als CSV (Excel)</button>
+        <button class="link" id="btnBank">Kontoauszug (CSV) importieren</button>
       </div>
       <p class="mut">Die App sichert deine Daten automatisch: täglich und vor jedem Update (die letzten 10 Sicherungen).</p>
       <input type="file" id="file" accept="application/json,.json" hidden>
+      <input type="file" id="bankFile" accept=".csv,text/csv,text/comma-separated-values,text/plain" hidden>
+      <p class="mut">Kontoauszug: in deinem Online-Banking die Umsätze als CSV herunterladen und hier importieren. Bereits erfasste Buchungen werden erkannt und abgewählt.</p>
       <p class="mut" id="version">Version –</p>
     </section>
   </div>
@@ -350,9 +392,17 @@
   </div>
   <div class="acts" id="sheetActs">
     <button class="act" id="btnCopy" aria-label="Als neue Buchung kopieren"><span>📋</span>Kopieren</button>
+    <button class="act" id="btnSplit" aria-label="Betrag auf zwei Kategorien aufteilen"><span>✂️</span>Aufteilen</button>
     <button class="act" id="btnTemplate" aria-label="Als Vorlage speichern"><span>⭐</span>Als Vorlage</button>
     <button class="act danger" id="btnDelete" aria-label="Buchung löschen"><span>🗑️</span>Löschen</button>
   </div>
+</dialog>
+
+<dialog id="imp">
+  <p><b>Kontoauszug importieren</b></p>
+  <p class="mut" id="impInfo"></p>
+  <ul id="impList"></ul>
+  <div class="row"><button type="button" class="link" id="impCancel">Abbrechen</button><button type="button" class="btn" id="impOk">Importieren</button></div>
 </dialog>
 
 <dialog id="ask"><p id="askText"></p><div id="askBtns"></div></dialog>
@@ -374,10 +424,13 @@
 <div id="toast" role="status"></div>
 
 <script src="js/data.js"></script>
+<script src="js/bankcsv.js"></script>
 <script src="js/ui.js"></script>
 <script src="js/accounts.js"></script>
 <script src="js/budget.js"></script>
 <script src="js/backup.js"></script>
+<script src="js/insights.js"></script>
+<script src="js/bankimport.js"></script>
 <script src="js/more.js"></script>
 </body>
 </html>
