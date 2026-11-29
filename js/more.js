@@ -50,10 +50,13 @@ function renderTemplates() {
       + `<button class="del" aria-label="Vorlage löschen">✕</button></li>`;
   }).join("") : `<li class="mut">Noch keine Vorlagen.</li>`;
 }
-$("#tplList").onclick = (e) => {
-  if (!e.target.closest(".del")) return;
-  const i = +e.target.closest("li[data-i]").dataset.i, t = state.templates[i];
-  if (confirm(`Vorlage „${t.note || t.cat}“ (${fmt(t.amount)}) löschen?`)) setState({ templates: state.templates.filter((_, k) => k !== i) });
+// Ganze Zeile antippen (nicht nur das kleine ✕) → Löschen-Abfrage im App-Dialog
+$("#tplList").onclick = async (e) => {
+  const li = e.target.closest("li[data-i]"); if (!li) return;
+  const t = state.templates[+li.dataset.i];
+  if ((await ask(`Vorlage „${t.note || t.cat}“ (${fmt(t.amount)}) löschen?`, [["yes", "🗑️ Löschen"]])) !== "yes") return;
+  setState({ templates: state.templates.filter((x) => x.id !== t.id) });
+  toast("Vorlage gelöscht");
 };
 
 /* ---------- Kategorien ---------- */

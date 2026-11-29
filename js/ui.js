@@ -332,9 +332,11 @@ function renderQuick(show) {
   const auto = show ? quickSuggestions(state.entries, today()).filter((q) => !tpls.some((t) => sameTemplate(t, { ...q, repeat: "none" }))) : [];
   const list = [...tpls, ...auto];
   $("#quick").innerHTML = list.map((q, i) => `<button data-i="${i}">${q.star ? "⭐ " : ""}${esc(catIcon(q.type, q.cat))} ${esc(q.note || q.cat)} `
-    + `${q.type === "in" ? "+" : ""}${fmt(q.amount)}</button>`).join("");
+    + `${q.type === "in" ? "+" : ""}${fmt(q.amount)}</button>`).join("")
+    + (tpls.length ? `<button class="tplEdit" aria-label="Vorlagen löschen">✎ Vorlagen</button>` : "");
   $("#quick").onclick = (ev) => {
-    const b = ev.target.closest("button"); if (!b) return;
+    if (ev.target.closest(".tplEdit")) return deleteTemplateFromSheet();
+    const b = ev.target.closest("button[data-i]"); if (!b) return;
     const q = list[+b.dataset.i];
     form = { ...form, type: q.type, repeat: q.repeat || "none" };
     setSeg("#typeSeg", "type", q.type); setSeg("#repSeg", "rep", form.repeat);
@@ -343,6 +345,18 @@ function renderQuick(show) {
     $("#note").value = q.note;
     renderNoteChips();
   };
+}
+const tplLabel = (t) => `${catIcon(t.type, t.cat)} ${t.note || t.cat} ${t.type === "in" ? "+" : "−"}${fmt(t.amount)}`;
+/** Vorlage direkt im Erfassen-Dialog löschen (auch unter ⚙ → Vorlagen möglich) */
+async function deleteTemplateFromSheet() {
+  const id = await ask("Welche Vorlage löschen?", state.templates.map((t) => [t.id, tplLabel(t)]));
+  if (!id) return;
+  const t = state.templates.find((x) => x.id === id);
+  if (!t || (await ask(`Vorlage „${t.note || t.cat}“ löschen?`, [["yes", "🗑️ Löschen"]])) !== "yes") return;
+  state = { ...state, templates: state.templates.filter((x) => x.id !== id) };
+  save();
+  renderQuick(true);
+  toast("Vorlage gelöscht");
 }
 /** Letzte 5 Notizen als Auswahl unter dem Notizfeld; beim Tippen passend gefiltert */
 function renderNoteChips() {

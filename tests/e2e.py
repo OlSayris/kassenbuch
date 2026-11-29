@@ -126,6 +126,24 @@ with sync_playwright() as p:
     step("Vorlage beim Erfassen einfügen und speichern")
 
     page.click("#fab")
+    page.click("#quick .tplEdit")
+    page.click("#askBtns button:has-text('Bäcker')")
+    page.click("#askBtns button:has-text('Löschen')")
+    expect(page.locator("#quick .tplEdit")).to_have_count(0)  # wartet, bis der Dialog zu ist
+    assert page.evaluate("state.templates.length") == 0, "Vorlage im Dialog nicht gelöscht"
+    page.fill("#amount", "3,40")
+    page.fill("#note", "Bäcker")
+    page.click("#tiles button:has-text('Lebensmittel')")
+    page.click("#btnTemplate")
+    page.keyboard.press("Escape")
+    page.click("#gear")
+    page.click("#tplList li:has-text('Bäcker')")
+    page.click("#askBtns button:has-text('Löschen')")
+    expect(page.locator("#tplList li")).to_have_text("Noch keine Vorlagen.")
+    page.click("#gear")
+    step("Vorlagen löschen: im Erfassen-Dialog (✎ Vorlagen) und unter ⚙ → Vorlagen")
+
+    page.click("#fab")
     page.fill("#amount", "4,20")
     page.click("#tiles .newcat")
     page.fill("#inpFields input:not([type=hidden])", "Kaffee")
