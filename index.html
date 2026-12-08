@@ -135,6 +135,15 @@
   .ledger li[data-id] { border-top:1px solid var(--line); }
   .ledger .day + li[data-id] { border-top:2px solid var(--fg); }
   .ledger .amt { min-width:6.5em; text-align:right; }
+  /* Summen-Zeile je Kategorie, aufgeklappte Einzel-Buchungen eingerückt */
+  .ledger li.grp { border-top:1px solid var(--line); }
+  .ledger .day + li.grp { border-top:2px solid var(--fg); }
+  .ledger li.grp.open { background:var(--bg); margin:0 -16px; padding-left:16px; padding-right:16px; }
+  .ledger li.sub { padding-left:22px; min-height:46px; font-size:.92rem; }
+  .ledger li.sub .ico { font-size:1.1rem; width:24px; }
+  /* Checkbox „Einzeln anzeigen“ im Erfassen-Dialog */
+  .single { display:flex; align-items:center; gap:10px; margin-top:10px; font-size:.9rem; line-height:1.25; }
+  .single input { width:22px; height:22px; min-height:0; flex:0 0 22px; accent-color:var(--acc); }
   /* ---------- Listen ---------- */
   ul { list-style:none; padding:0; }
   li { display:flex; align-items:center; gap:10px; padding:6px 0; border-top:1px solid var(--line); min-height:52px; }
@@ -386,6 +395,7 @@
   <div class="chips notes" id="noteChips" aria-label="Letzte Notizen"></div>
   <p class="mut" style="margin-bottom:8px">Kategorie</p>
   <div class="tiles" id="tiles"></div>
+  <label class="single"><input type="checkbox" id="single"><span>Einzeln anzeigen<br><small class="mut">nicht mit gleicher Kategorie in der Monatsliste summieren</small></span></label>
   <!-- Speichern bleibt unten sichtbar (auch wenn der Dialog scrollt) -->
   <div class="saverow">
     <input id="date" type="date" aria-label="Datum">

@@ -1,5 +1,5 @@
 // Service Worker – bei JEDER Änderung an einer Datei VERSION erhöhen!
-const VERSION = "1.5.11";
+const VERSION = "1.5.12";
 const CACHE = "kassenbuch-" + VERSION;
 const FILES = ["./", "./index.html", "./manifest.json", "./sw.js", "./js/data.js", "./js/bankcsv.js", "./js/ui.js", "./js/accounts.js", "./js/budget.js", "./js/backup.js",
   "./js/insights.js", "./js/bankimport.js", "./js/more.js",

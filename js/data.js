@@ -49,8 +49,9 @@ function migrateEntry(e) {
           note: r.note || "", date: r.date || today(), repeat: "none", end: null, schemaVersion: 2 };
   }
   if (r.schemaVersion < 3) r = { ...r, skip: [], schemaVersion: 3 };   // v3: ausgelassene Monate einer Serie
-  const { xfer, ...rest } = r;                                          // Umbuchung: nur echtes true behalten
-  return xfer === true ? { ...rest, xfer: true } : rest;
+  // Zusatz-Kennzeichen nur als echtes true behalten: xfer = Umbuchung, single = in der Monatsliste einzeln zeigen
+  const { xfer, single, ...rest } = r;
+  return { ...rest, ...(xfer === true ? { xfer: true } : {}), ...(single === true ? { single: true } : {}) };
 }
 const isValid = (e) => !!e && typeof e.id === "string" && e.id.length > 0 && (e.type === "in" || e.type === "out")
   && Number.isInteger(e.amount) && e.amount > 0
@@ -135,6 +136,24 @@ function monthData(entries, t) {
     .sort((a, b) => b.day.localeCompare(a.day));
   const total = (type) => items.filter((e) => e.type === type && !e.xfer).reduce((s, e) => s + e.amount, 0);
   return { t, items, sumIn: total("in"), sumOut: total("out") };
+}
+/** Monatsliste: Buchungen gleicher Art und Kategorie zu einer Summen-Zeile zusammenfassen (steht beim neuesten Tag).
+    Ausnahmen: „einzeln anzeigen“ (single), Umbuchungen und Kategorien mit nur einer Buchung.
+    items neueste zuerst → [{ e } | { g: {key, type, cat, day, items, sum} }] */
+function groupLedger(items) {
+  const groups = new Map(), rows = [];
+  for (const e of items) {
+    if (e.single || e.xfer) { rows.push({ e }); continue; }
+    const key = `${e.type}|${e.cat}`;
+    if (!groups.has(key)) { groups.set(key, []); rows.push({ key, day: e.day }); }
+    groups.get(key).push(e);
+  }
+  return rows.map((r) => {
+    if (r.e) return r;
+    const list = groups.get(r.key);
+    if (list.length === 1) return { e: list[0] };
+    return { g: { key: r.key, type: list[0].type, cat: list[0].cat, day: r.day, items: list, sum: list.reduce((s, e) => s + e.amount, 0) } };
+  });
 }
 /** Ausgaben je Kategorie (ohne Umbuchungen) */
 const catTotals = (items) => items.filter((e) => e.type === "out" && !e.xfer)
@@ -360,5 +379,5 @@ if (typeof module !== "undefined") {
     parseSigned, migrate, migrateEntry, isValid, countUntil, occursIn, occDay, monthData, catTotals, balanceAt,
     reconcileEntry, applyEdit, deleteOcc, quickSuggestions, search, renameCat, deleteCat, backupName, backupsToDelete,
     backupLabel, entryCount, REP_LABEL, recentNotes, isTemplate, sameTemplate, forecast, forecastMonths, nextDue,
-    fixedCosts, catTrend, splitEntry, xferEntry, UMBUCHUNG, toCsv };
+    fixedCosts, catTrend, splitEntry, xferEntry, UMBUCHUNG, toCsv, groupLedger };
 }

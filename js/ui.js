@@ -172,16 +172,30 @@ function entryRow(e, withDate) {
     + `<div class="txt"><div>${esc(e.note || e.cat)}</div><div class="mut">${date}${esc(e.cat)}${rep}</div></div>`
     + `<span class="amt ${e.type === "in" ? "in" : ""}">${e.type === "in" ? "+" : "−"}${fmt(e.amount)}</span></li>`;
 }
-/** Kassenbuch-Seite: Buchungen nach Tagen gruppiert, je Tag die Tagessumme */
+/** Aufgeklappte Summen-Zeilen ("Monat|Art|Kategorie") */
+let openGroups = new Set();
+/** Summen-Zeile einer Kategorie (Tippen klappt die einzelnen Buchungen auf/zu) */
+function groupHtml(g) {
+  const k = `${cur}|${g.key}`, open = openGroups.has(k);
+  const head = `<li class="tap grp${open ? " open" : ""}" data-g="${esc(k)}" aria-expanded="${open}">`
+    + `<span class="ico">${esc(catIcon(g.type, g.cat))}</span><div class="txt"><div>${esc(g.cat)}</div>`
+    + `<div class="mut">${g.items.length} Buchungen · ${open ? "zuklappen ▴" : "aufklappen ▾"}</div></div>`
+    + `<span class="amt ${g.type === "in" ? "in" : ""}">${g.type === "in" ? "+" : "−"}${fmt(g.sum)}</span></li>`;
+  return head + (open ? g.items.map((e) => entryRow(e, true).replace('<li class="tap"', '<li class="tap sub"')).join("") : "");
+}
+/** Kassenbuch-Seite: nach Tagen gruppiert; gleiche Kategorie als Summe (beim neuesten Tag), außer „einzeln“ */
 function ledgerHtml(items) {
-  const days = [...new Set(items.map((e) => e.day))];
+  const rows = groupLedger(items), dayOf = (r) => (r.g ? r.g.day : r.e.day);
+  const days = [...new Set(rows.map(dayOf))];
   return days.map((d) => {
-    const list = items.filter((e) => e.day === d), sum = list.reduce((s, e) => s + (e.type === "in" ? e.amount : -e.amount), 0);
+    const list = rows.filter((r) => dayOf(r) === d);
     const label = new Date(d + "T12:00:00").toLocaleDateString("de-DE", { weekday: "long", day: "numeric", month: "long" });
-    // Tagessumme nur, wenn mehrere Buchungen – sonst stünde derselbe Betrag doppelt da
-    const total = list.length > 1 ? `<span class="amt">${sum > 0 ? "+" : sum < 0 ? "−" : ""}${fmt(Math.abs(sum))}</span>` : "";
+    // Tagessumme nur bei mehreren Einzel-Buchungen (Summen-Zeilen umfassen auch andere Tage)
+    const sum = list.reduce((s, r) => s + (r.e ? (r.e.type === "in" ? r.e.amount : -r.e.amount) : 0), 0);
+    const total = list.length > 1 && list.every((r) => r.e)
+      ? `<span class="amt">${sum > 0 ? "+" : sum < 0 ? "−" : ""}${fmt(Math.abs(sum))}</span>` : "";
     return `<li class="day"><span>${label}</span>${total}</li>`
-      + list.map((e) => entryRow(e, false)).join("");
+      + list.map((r) => (r.g ? groupHtml(r.g) : entryRow(r.e, false))).join("");
   }).join("");
 }
 /** Buchungsliste. editable (Monat): Kassenbuch-Seite, Tippen = bearbeiten/löschen; sonst (Suche): Tippen = zum Monat springen */
@@ -191,6 +205,8 @@ function renderList(el, items, editable) {
     : `<li class="empty">Keine Treffer.</li>`;
 }
 $("#list").addEventListener("click", (ev) => {
+  const g = ev.target.closest("li[data-g]");
+  if (g) { const k = g.dataset.g; if (!openGroups.delete(k)) openGroups.add(k); return renderMonth(); }
   const li = ev.target.closest("li[data-id]"); if (!li) return;
   openSheet({ id: li.dataset.id, t: +li.dataset.t });
 });
@@ -315,6 +331,7 @@ function openSheet(edit, copy, type) {
   $("#sheetTitle").textContent = e ? "Buchung bearbeiten" : copy ? "Kopie – Datum prüfen und speichern" : "Neue Buchung";
   $("#amount").value = src ? fmtIn(src.amount) : "";
   $("#note").value = src ? src.note : "";
+  $("#single").checked = !!(src && src.single);
   $("#date").value = e ? occDay(e, edit.t) : copy ? today() : (monthIdx(today()) === cur ? today() : toIso(cur, 1));
   form = { ...form, shownDate: $("#date").value };   // um zu erkennen, ob das Datum geändert wurde
   renderQuick(!src);
@@ -386,7 +403,7 @@ $("#btnSplit").onclick = async () => {
   const amount = parseAmount($("#amount").value), date = $("#date").value || today();
   if (isNaN(amount)) { toast("Zuerst den Gesamtbetrag eingeben"); return shake($("#amount")); }
   if (!form.cat) { toast("Zuerst die Haupt-Kategorie wählen"); return shake($("#tiles")); }
-  const base = { type: form.type, amount, cat: form.cat, note: $("#note").value.trim(), date, repeat: form.repeat };
+  const base = { type: form.type, amount, cat: form.cat, note: $("#note").value.trim(), date, repeat: form.repeat, single: $("#single").checked };
   const others = state.cats[form.type].filter(([n]) => n !== form.cat);
   const cat = await ask(`${fmt(amount)} aufteilen: Welche zweite Kategorie?`, others.map(([n, i]) => [n, `${i} ${n}`]));
   if (!cat) return;
@@ -432,7 +449,8 @@ $("#btnSave").onclick = async () => {
   const amount = parseAmount($("#amount").value), date = $("#date").value || today();
   if (isNaN(amount)) return shake($("#amount"));
   if (!form.cat) { toast("Bitte eine Kategorie wählen"); return shake($("#tiles")); }
-  const patch = { type: form.type, amount, cat: form.cat, note: $("#note").value.trim(), date, repeat: form.repeat };
+  const patch = { type: form.type, amount, cat: form.cat, note: $("#note").value.trim(), date, repeat: form.repeat,
+    single: $("#single").checked };   // true = in der Monatsliste nicht mit gleicher Kategorie summieren
   if (!form.edit) return addEntry(patch);
   const { id, t } = form.edit, e = state.entries.find((x) => x.id === id);
   if (!e) return $("#sheet").close();

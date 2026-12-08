@@ -292,3 +292,21 @@ test("CSV-Export: Semikolon, Komma, Ausgaben negativ, Formeln und Sonderzeichen 
   assert.equal(lines[1], '01.03.2026;Einnahme;Gehalt;"Lohn; ""März""";1234,56');
   assert.equal(lines[2], "02.03.2026;Ausgabe;Lebensmittel;'=SUMME(A1);-12,50");
 });
+
+test("Monatsliste: gleiche Kategorie summiert, „einzeln“ und Umbuchungen bleiben einzeln", () => {
+  const e = [mk({ id: "a", cat: "Lebensmittel", amount: 1000, date: "2026-03-02" }),
+    mk({ id: "b", cat: "Lebensmittel", amount: 2500, date: "2026-03-20" }),
+    mk({ id: "c", cat: "Lebensmittel", amount: 700, date: "2026-03-10", single: true }),
+    mk({ id: "d", type: "in", cat: "Lebensmittel", amount: 500, date: "2026-03-05" }),
+    mk({ id: "e", cat: "Wohnen", amount: 80000, date: "2026-03-01" }),
+    D.xferEntry(true, 100, "Sparbuch", "2026-03-03")];
+  const rows = D.groupLedger(D.monthData(e, m("2026-03")).items);
+  const g = rows.find((r) => r.g);
+  assert.equal(rows.filter((r) => r.g).length, 1);
+  assert.equal(g.g.sum, 3500);
+  assert.equal(g.g.day, "2026-03-20");
+  assert.deepEqual(g.g.items.map((x) => x.id), ["b", "a"]);
+  assert.deepEqual(rows.filter((r) => r.e).map((r) => r.e.id).sort(), ["c", "d", "e", e[5].id].sort());
+  assert.equal(D.migrateEntry({ ...e[2] }).single, true);
+  assert.equal("single" in D.migrateEntry({ ...e[0], single: "ja" }), false);
+});

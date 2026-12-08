@@ -18,6 +18,13 @@ def step(name):
     print(f"  ✓ {name}")
 
 
+def L(page, sel):
+    """Monatsliste: erst alle Summen-Zeilen (gleiche Kategorie) aufklappen, dann suchen."""
+    while page.locator("#list li.grp:not(.open)").count():
+        page.locator("#list li.grp:not(.open)").first.click()
+    return page.locator("#list " + sel)
+
+
 def add_entry(page, amount, category, note="", repeat=None):
     page.click("#fab")
     page.fill("#amount", amount)
@@ -43,7 +50,7 @@ with sync_playwright() as p:
     step("Leere Monatsansicht zeigt Hinweis")
 
     add_entry(page, "12,50", "Lebensmittel", "Bäcker")
-    expect(page.locator("#list li[data-id]")).to_have_count(1)
+    expect(L(page, "li[data-id]")).to_have_count(1)
     expect(page.locator("#sumOut")).to_have_text("12,50 €")
     step("Ausgabe erfassen (Betrag + Kachel)")
 
@@ -52,7 +59,7 @@ with sync_playwright() as p:
     page.click("#tiles button:has-text('Freizeit')")
     expect(page.locator("#sheet")).to_have_attribute("open", "")     # Kachel allein speichert nicht
     page.keyboard.press("Escape")
-    expect(page.locator("#list li[data-id]")).to_have_count(1)
+    expect(L(page, "li[data-id]")).to_have_count(1)
     page.click("#fab")
     page.fill("#amount", "9")
     page.click("#btnSave")
@@ -77,7 +84,7 @@ with sync_playwright() as p:
 
     page.click("#list li:has-text('Bäcker')")
     page.click("#btnDelete")
-    expect(page.locator("#list li:has-text('Bäcker')")).to_have_count(0)
+    expect(L(page, "li:has-text('Bäcker')")).to_have_count(0)
     step("Buchung löschen (im Bearbeiten-Dialog)")
 
     # Tastatur-Simulation: bei 480 px Höhe muss „Speichern“ sichtbar bleiben (klebt unten im Dialog)
@@ -91,7 +98,7 @@ with sync_playwright() as p:
     step("Speichern-Knopf bei offener Tastatur sichtbar")
 
     add_entry(page, "60", "Versicherung", "Haftpflicht", repeat="halfyearly")
-    expect(page.locator("#list li:has-text('Haftpflicht')")).to_contain_text("halbjährlich")
+    expect(L(page, "li:has-text('Haftpflicht')")).to_contain_text("halbjährlich")
     step("Halbjährliche Buchung")
 
     page.click("#list li:has-text('Haftpflicht')")
@@ -100,7 +107,7 @@ with sync_playwright() as p:
     expect(page.locator("#amount")).to_have_value("60,00")
     expect(page.locator("#tiles button.sel")).to_contain_text("Versicherung")
     page.click("#btnSave")
-    expect(page.locator("#list li:has-text('Haftpflicht')")).to_have_count(2)
+    expect(L(page, "li:has-text('Haftpflicht')")).to_have_count(2)
     step("Buchung kopieren")
 
     page.click("#fab")
@@ -122,7 +129,7 @@ with sync_playwright() as p:
     expect(page.locator("#amount")).to_have_value("3,40")
     expect(page.locator("#tiles button.sel")).to_contain_text("Lebensmittel")
     page.click("#btnSave")
-    expect(page.locator("#list li:has-text('Bäcker')")).to_have_count(1)
+    expect(L(page, "li:has-text('Bäcker')")).to_have_count(1)
     step("Vorlage beim Erfassen einfügen und speichern")
 
     page.click("#fab")
@@ -151,7 +158,7 @@ with sync_playwright() as p:
     page.click("#inpForm button[type=submit]")
     expect(page.locator("#tiles button.sel")).to_contain_text("Kaffee")
     page.click("#btnSave")
-    expect(page.locator("#list li:has-text('Kaffee')")).to_contain_text("☕")
+    expect(L(page, "li:has-text('Kaffee')")).to_contain_text("☕")
     step("Neue Kategorie direkt beim Erfassen, Symbol per Antippen")
 
     for view, title in [("year", "Jahr"), ("budget", "Budget"), ("accounts", "Konten"), ("month", "")]:
@@ -182,7 +189,7 @@ with sync_playwright() as p:
 
     page.reload()
     page.wait_for_load_state("networkidle")
-    expect(page.locator("#list li[data-id]")).to_have_count(6)
+    expect(L(page, "li[data-id]")).to_have_count(6)
     step("Daten nach Neuladen erhalten")
 
     # Datenverlust simulieren: Hauptdaten weg → App stellt die automatische Sicherung wieder her
@@ -191,7 +198,7 @@ with sync_playwright() as p:
     page.evaluate("localStorage.removeItem('kassenbuch')")
     page.reload()
     page.wait_for_load_state("networkidle")
-    expect(page.locator("#list li[data-id]").first).to_be_visible()
+    expect(L(page, "li[data-id]").first).to_be_visible()
     step(f"Automatische Sicherung vorhanden ({len(backups)}) und Wiederherstellung nach Datenverlust")
 
     # ---------- Neue Funktionen (1.5.10) in frischem Kontext ----------
@@ -219,8 +226,8 @@ with sync_playwright() as p:
     page.click("#askBtns button:has-text('Freizeit')")
     page.fill("#inpFields input", "20")
     page.click("#inpForm button[type=submit]")
-    expect(page.locator("#list li:has-text('Großeinkauf')")).to_have_count(2)
-    expect(page.locator("#list li:has-text('Großeinkauf')").first).to_contain_text("60,00")
+    expect(L(page, "li:has-text('Großeinkauf')")).to_have_count(2)
+    expect(L(page, "li:has-text('Großeinkauf')").first).to_contain_text("60,00")
     expect(page.locator("#sumOut")).to_have_text("80,00 €")
     step("Buchung aufteilen: 60 € Lebensmittel + 20 € Freizeit")
 
@@ -254,7 +261,7 @@ with sync_playwright() as p:
     expect(page.locator("#aFcast")).to_contain_text("Prognose Kassenbuch")
     page.screenshot(path=os.path.join(SHOTS, "konten-prognose.png"), full_page=True)
     page.click("#tabbar [data-view=month]")
-    expect(page.locator("#list li:has-text('Sparbuch')")).to_contain_text("↔️")
+    expect(L(page, "li:has-text('Sparbuch')")).to_contain_text("↔️")
     expect(page.locator("#sumOut")).to_have_text("830,00 €")      # Umbuchung zählt nicht als Ausgabe
     step("Umbuchung Kassenbuch → Sparbuch, keine Ausgabe, Prognose im Konten-Reiter")
 
@@ -290,10 +297,30 @@ with sync_playwright() as p:
     expect(page.locator("#impList li:has-text('Firma')")).to_have_class("dup")   # Gehalt ist schon als Serie da
     page.screenshot(path=os.path.join(SHOTS, "bank-import.png"))
     page.click("#impOk")
-    expect(page.locator("#list li:has-text('REWE Markt Müller')")).to_have_count(1)
-    expect(page.locator("#list li:has-text('Cinema')")).to_have_count(1)
-    expect(page.locator("#list li:has-text('Firma')")).to_have_count(0)
+    expect(L(page, "li:has-text('REWE Markt Müller')")).to_have_count(1)
+    expect(L(page, "li:has-text('Cinema')")).to_have_count(1)
+    expect(L(page, "li:has-text('Firma')")).to_have_count(0)
     step("Kontoauszug-Import (Sparkasse, Windows-1252): Vorschlag, Duplikat abgewählt")
+
+    page.reload()                                      # alle Summen-Zeilen wieder zugeklappt
+    page.wait_for_load_state("networkidle")
+    grp = page.locator("#list li.grp:has-text('Lebensmittel')")
+    expect(grp).to_contain_text("2 Buchungen")
+    expect(grp).to_contain_text("83,45 €")             # 60,00 + 23,45
+    expect(page.locator("#list li.sub")).to_have_count(0)
+    grp.click()
+    expect(page.locator("#list li.sub")).to_have_count(2)
+    grp.click()
+    page.click("#fab")
+    page.fill("#amount", "5")
+    page.fill("#note", "Markt einzeln")
+    page.click("#tiles button:has-text('Lebensmittel')")
+    page.check("#single")
+    page.click("#btnSave")
+    expect(page.locator("#list li[data-id]:not(.sub):has-text('Markt einzeln')")).to_have_count(1)
+    expect(grp).to_contain_text("83,45 €")             # einzelne Buchung nicht mitsummiert
+    page.screenshot(path=os.path.join(SHOTS, "monat-summen.png"), full_page=True)
+    step("Monatsliste: gleiche Kategorie summiert (aufklappbar), „Einzeln anzeigen“ bleibt separat")
 
     width = page.evaluate("document.documentElement.scrollWidth")
     assert width <= 360, f"Horizontales Scrollen: {width}px"
